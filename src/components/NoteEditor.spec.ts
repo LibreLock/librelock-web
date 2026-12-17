@@ -2,6 +2,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import NoteEditor from './NoteEditor.vue'
+import { renderMarkdown } from '@/services/markdown'
+
+function renderToText(markdown: string) {
+  const el = document.createElement('div')
+  el.innerHTML = renderMarkdown(markdown)
+  return el.textContent
+}
 
 async function mountEditor(modelValue = '') {
   const wrapper = mount(NoteEditor, { props: { modelValue }, attachTo: document.body })
@@ -135,5 +142,58 @@ describe('NoteEditor', () => {
     expect(wrapper.html()).toContain('<h1')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     wrapper.unmount()
+  })
+
+  describe('stores text exactly as typed', () => {
+    // Every character the password generator can produce, plus the usual markdown-sensitive ones
+    const SECRETS = [
+      'F]@6$D}()IQZ&V]f!+iG',
+      '!@#$%^&*()_+-=[]{}|;:,.<>?',
+      'key_with_underscores_and*stars*',
+      'back\\slash and `ticks`',
+      '[not a link] <b>not html</b> &amp; &lt;',
+      '# not a heading',
+      '1. not a list',
+    ]
+
+    it.each(SECRETS)('keeps %s intact through an edit', async (secret) => {
+      const wrapper = await mountEditor('')
+      const editor = editorOf(wrapper)
+
+      editor.commands.insertContent?.({ type: 'text', text: secret } as unknown as string)
+      await flushPromises()
+      const saved = lastEmit(wrapper)
+
+      // Whatever got stored must read back as the same text, in the editor and in the viewer
+      const reloaded = await mountEditor(saved)
+      expect(reloaded.text()).toContain(secret)
+      expect(renderToText(saved)).toBe(secret)
+      reloaded.unmount()
+      wrapper.unmount()
+    })
+
+    it('stores a generated password with no backslashes', async () => {
+      const wrapper = await mountEditor('')
+      editorOf(wrapper).commands.insertContent?.({
+        type: 'text',
+        text: 'F]@6$D}()IQZ&V]f!+iG',
+      } as unknown as string)
+      await flushPromises()
+
+      expect(lastEmit(wrapper)).toBe('F]@6$D}()IQZ&V]f!+iG')
+      wrapper.unmount()
+    })
+
+    it('keeps literal backticks as text', async () => {
+      const wrapper = await mountEditor('')
+      editorOf(wrapper).commands.insertContent?.({
+        type: 'text',
+        text: 'test password `pass`',
+      } as unknown as string)
+      await flushPromises()
+
+      expect(renderToText(lastEmit(wrapper))).toBe('test password `pass`')
+      wrapper.unmount()
+    })
   })
 })

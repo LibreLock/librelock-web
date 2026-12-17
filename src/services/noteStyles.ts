@@ -18,7 +18,8 @@ export const NOTE_CLASS = {
   blockquote:
     'my-2 border-l-2 border-gray-300 dark:border-gray-600 pl-3 text-gray-600 dark:text-gray-400',
   horizontalRule: 'my-3 border-gray-200 dark:border-gray-700',
-  body: 'wrap-break-word text-sm text-gray-700 dark:text-gray-300',
+  // pre-wrap: spaces and tabs in a note are content and must show (and copy) as typed
+  body: 'whitespace-pre-wrap wrap-break-word text-sm text-gray-700 dark:text-gray-300',
 } as const
 
 export const NOTE_HEADING_CLASS: Record<number, string> = {

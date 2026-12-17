@@ -129,8 +129,8 @@ describe('renderMarkdown', () => {
   it('links an autolink written in angle brackets', () => {
     const html = renderMarkdown('Visit <https://www.example.com/docs> today')
     expect(html).toContain('href="https://www.example.com/docs"')
-    // The scheme and www are noise in the label, the same way entry URLs are shown
-    expect(html).toContain('>example.com/docs</a>')
+    // Shown in full: what the note shows (and copies) is exactly what it holds
+    expect(html).toContain('>https://www.example.com/docs</a>')
     expect(html).not.toContain('&lt;https')
 
     expect(renderMarkdown('<mailto:help@example.com>')).toContain('href="mailto:help@example.com"')
@@ -146,5 +146,38 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('')).toBe('')
     expect(renderMarkdown(null)).toBe('')
     expect(renderMarkdown(undefined)).toBe('')
+  })
+
+  describe('escapes and entities', () => {
+    const text = (md: string) => {
+      const el = document.createElement('div')
+      el.innerHTML = renderMarkdown(md)
+      return el.textContent
+    }
+
+    it('does not let an escaped backtick open a code span', () => {
+      const html = renderMarkdown('test password \\`pass\\`')
+      expect(html).not.toContain('<code')
+      expect(text('test password \\`pass\\`')).toBe('test password `pass`')
+    })
+
+    it('drops escapes the editor wrote around punctuation', () => {
+      expect(text('F\\]@6$D}()IQZ&V\\]f!+iG')).toBe('F]@6$D}()IQZ&V]f!+iG')
+      expect(text('a\\\\b \\<b\\>')).toBe('a\\b <b>')
+    })
+
+    it('keeps backslashes literal inside code spans', () => {
+      expect(renderMarkdown('`C:\\path\\`')).toContain('>C:\\path\\</code>')
+    })
+
+    it('matches code span fences by length', () => {
+      expect(text('``a ` b``')).toBe('a ` b')
+    })
+
+    it('decodes entities the way the editor reads them', () => {
+      expect(text('&lt;b&gt; &amp;lt; &#39; &#x41;')).toBe("<b> &lt; ' A")
+      expect(text('&bogus;')).toBe('&bogus;')
+      expect(renderMarkdown('&lt;script&gt;')).not.toContain('<script')
+    })
   })
 })

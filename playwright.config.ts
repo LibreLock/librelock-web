@@ -34,7 +34,8 @@ export default defineConfig({
     /* Maximum time each action such as `click()` can take. Defaults to 0 (no limit). */
     actionTimeout: 0,
     /* Base URL to use in actions like `await page.goto('/')`. */
-    baseURL: 'http://localhost:1401',
+    // E2E_BASE_URL points the tests at an already running instance (and starts no dev server)
+    baseURL: process.env.E2E_BASE_URL || 'http://localhost:1401',
 
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
@@ -97,15 +98,17 @@ export default defineConfig({
   // outputDir: 'test-results/',
 
   /* Run your local dev server before starting the tests */
-  webServer: {
-    /**
-     * Use the dev server by default for faster feedback loop.
-     * Use the preview server on CI for more realistic testing.
-     * Playwright will re-use the local server if there is already a dev-server running.
-     */
-    command: process.env.CI ? 'npm run preview' : 'npm run dev',
-    // Both read the port from vite.config.ts (WEB_PORT, default 1401)
-    port: 1401,
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: process.env.E2E_BASE_URL
+    ? undefined
+    : {
+        /**
+         * Use the dev server by default for faster feedback loop.
+         * Use the preview server on CI for more realistic testing.
+         * Playwright will re-use the local server if there is already a dev-server running.
+         */
+        command: process.env.CI ? 'npm run preview' : 'npm run dev',
+        // Both read the port from vite.config.ts (WEB_PORT, default 1401)
+        port: 1401,
+        reuseExistingServer: !process.env.CI,
+      },
 })

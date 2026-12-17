@@ -5,19 +5,69 @@ import type { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Heading, { type Level } from '@tiptap/extension-heading'
 import Link from '@tiptap/extension-link'
-import { InputRule } from '@tiptap/core'
+import { Extension, InputRule } from '@tiptap/core'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
+import type MarkdownIt from 'markdown-it'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Fragment, Slice } from '@tiptap/pm/model'
 
 import EditorIcon, { type EditorIconName } from '@/components/icons/EditorIcon.vue'
+import { configureNoteMarkdown, NOTE_MARKDOWN_OPTIONS } from '@/services/noteMarkdown'
+import { NOTE_PARSE_OPTIONS, noteMarkdown, parseNote } from '@/services/noteSerializer'
 import { NOTE_CLASS, NOTE_HEADING_CLASS } from '@/services/noteStyles'
 import { externalHref } from '@/services/url'
 
 const HEADING_LEVELS: Level[] = [1, 2, 3]
+/**
+ * Plain text is pasted exactly as copied. Several extensions would otherwise rewrite it (the
+ * ordered list turns a pasted `1) key` into a list and drops the `1) `), and a pasted secret
+ * must never lose a character. Lines become paragraphs; inside a code block they stay lines.
+ */
+const PlainTextPaste = Extension.create({
+  name: 'plainTextPaste',
+  priority: 10_000,
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('plainTextPaste'),
+        props: {
+          handlePaste: (view, event) => {
+            const data = event.clipboardData
+            if (!data || data.getData('text/html').trim()) return false
+            const text = data.getData('text/plain')
+            if (!text) return false
+            const { state } = view
+            const normalized = text.replace(/\r\n?/g, '\n')
+            const lines = normalized.split('\n')
+            if (state.selection.$from.parent.type.spec.code || lines.length === 1) {
+              view.dispatch(state.tr.insertText(normalized).scrollIntoView())
+              return true
+            }
+            const { paragraph } = state.schema.nodes
+            const paragraphs = lines.map((line) =>
+              paragraph!.create(null, line ? state.schema.text(line) : null),
+            )
+            view.dispatch(
+              state.tr
+                .replaceSelection(new Slice(Fragment.from(paragraphs), 1, 1))
+                .scrollIntoView(),
+            )
+            return true
+          },
+        },
+      }),
+    ]
+  },
+})
 
-type MarkdownStorage = { markdown: { getMarkdown: () => string } }
-const markdownOf = (instance: Editor) =>
-  (instance.storage as unknown as MarkdownStorage).markdown.getMarkdown()
+// Notes are parsed in the same Markdown dialect the read-only view renders (noteMarkdown.ts)
+const NoteDialect = Extension.create({
+  name: 'noteMarkdownDialect',
+  addStorage() {
+    return { markdown: { parse: { setup: (md: MarkdownIt) => configureNoteMarkdown(md) } } }
+  },
+})
 
 const props = withDefaults(
   defineProps<{
@@ -78,21 +128,33 @@ const editor = useEditor({
     }),
     MarkdownLink.configure({
       openOnClick: false,
+      // A pasted URL stays text; no guessing where a link in pasted text ends
+      linkOnPaste: false,
+      autolink: false,
       protocols: ['http', 'https', 'mailto'],
       HTMLAttributes: { class: NOTE_CLASS.link, rel: 'noopener noreferrer', target: '_blank' },
     }),
     StyledHeading.configure({ levels: HEADING_LEVELS }),
     TaskList.configure({ HTMLAttributes: { class: NOTE_CLASS.taskList } }),
     TaskItem.configure({ nested: true, HTMLAttributes: { class: NOTE_CLASS.taskItem } }),
+    NoteDialect,
+    PlainTextPaste,
     Markdown.configure({
-      html: false,
-      breaks: true,
-      linkify: false,
+      ...NOTE_MARKDOWN_OPTIONS,
       bulletListMarker: '-',
-      transformPastedText: true,
-      transformCopiedText: true,
+      // Pasted text goes in exactly as copied: read as Markdown, a pasted secret like `a\\]b` or
+      // `*x*` would lose characters
+      transformPastedText: false,
+      // Copying must give the text as shown: Markdown escapes on the clipboard would end up
+      // pasted into password fields
+      transformCopiedText: false,
     }),
   ],
+  // Pasted text must arrive exactly as copied: paste rules would turn a pasted `a*b*c` into
+  // italic `b` and drop the asterisks. Typing shortcuts (input rules) still work
+  enablePasteRules: false,
+  // Spaces and tabs in a note are content (keys, indented snippets): never collapse them
+  parseOptions: NOTE_PARSE_OPTIONS,
   editorProps: {
     attributes: {
       class: `${NOTE_CLASS.body} ${props.minHeightClass} focus:outline-none`,
@@ -100,7 +162,7 @@ const editor = useEditor({
     },
   },
   onUpdate: ({ editor: instance }) => {
-    emit('update:modelValue', markdownOf(instance))
+    emit('update:modelValue', noteMarkdown(instance))
   },
 })
 
@@ -108,8 +170,9 @@ watch(
   () => props.modelValue,
   (value) => {
     const instance = editor.value
-    if (!instance || value === markdownOf(instance)) return
-    instance.commands.setContent(value, { emitUpdate: false })
+    if (!instance || value === noteMarkdown(instance)) return
+    // Parsed here rather than by setContent, so a reload takes the same path as the first load
+    instance.commands.setContent(parseNote(instance, value).toJSON(), { emitUpdate: false })
   },
 )
 
